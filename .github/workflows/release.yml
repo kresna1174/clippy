@@ -2,6 +2,8 @@ name: macOS preview release
 
 on:
   push:
+    branches:
+      - 'release/v*-beta.*'
     tags:
       - 'v[0-9]*-beta.*'
 
@@ -18,18 +20,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Resolve the preview tag
+        id: version
+        run: echo "tag=${GITHUB_REF_NAME##*/}" >> "$GITHUB_OUTPUT"
       - name: Check out the tag
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: ${{ steps.version.outputs.tag }}
       - name: Build the Apple Silicon app
-        run: bash scripts/package-macos.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/clippy-release"
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: bash scripts/package-macos.sh "$RELEASE_TAG" "$RUNNER_TEMP/clippy-release"
       - name: Publish preview
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$RELEASE_TAG" \
             "$RUNNER_TEMP"/clippy-release/*.app.zip \
             "$RUNNER_TEMP"/clippy-release/SHA256SUMS.txt \
-            --verify-tag --prerelease --title "Clippy $GITHUB_REF_NAME" \
+            --verify-tag --prerelease --title "Clippy $RELEASE_TAG" \
             --notes-file .github/macos-preview.md
