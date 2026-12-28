@@ -55,6 +55,36 @@ class NotchWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command) {
+            let isEditingText: Bool = {
+                if let fr = firstResponder {
+                    return fr is NSTextView || fr is NSText
+                }
+                return false
+            }()
+
+            if isEditingText {
+                switch event.charactersIgnoringModifiers {
+                case "x":
+                    if NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: self) { return true }
+                case "c":
+                    if NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self) { return true }
+                case "v":
+                    if NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self) { return true }
+                case "a":
+                    if NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: self) { return true }
+                case "z":
+                    let action = event.modifierFlags.contains(.shift) ? Selector(("redo:")) : Selector(("undo:"))
+                    if NSApp.sendAction(action, to: nil, from: self) { return true }
+                default:
+                    break
+                }
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     func animateExpand(completion: (() -> Void)? = nil) {
         guard !isExpanded else { completion?(); return }
         let target = NotchWindow.expandedFrame(on: targetScreen)

@@ -11,7 +11,9 @@ class ClipboardMonitor {
     /// small row icon, so it never needs to be anywhere near the original.
     private static let thumbnailMaxDimension: CGFloat = 96
 
-    var onNewItem: ((ClipboardItem) -> Void)?
+    private let ocrQueue = DispatchQueue(label: "com.clippy.ocr", qos: .utility)
+    private var pendingOCR = Set<String>()
+    var onHistoryChange: (() -> Void)?
 
     init(store: ClipboardStore) {
         self.store = store
@@ -36,54 +38,55 @@ class ClipboardMonitor {
         guard count != lastChangeCount else { return }
         lastChangeCount = count
 
-        guard let item = parseItem(from: pb) else { return }
+        guard let item = Self.capture(from: pb), pb.changeCount == count else { return }
 
         do {
-            try store.recordNewClip(item)
-            onNewItem?(item)
+            let id = try store.recordNewClip(item)
+            onHistoryChange?()
+            if item.type == .image { scheduleOCR(id: id, content: item.content) }
         } catch {
             print("[ClipboardMonitor] insert failed: \(error)")
         }
     }
 
-    private func parseItem(from pb: NSPasteboard) -> ClipboardItem? {
-        // text
+    private func scheduleOCR(id: String, content: Data) {
+        guard pendingOCR.count < 3, pendingOCR.insert(id).inserted else { return }
+        ocrQueue.async { [weak self] in
+            guard let self else { return }
+            defer { self.queue.async { _ = self.pendingOCR.remove(id) } }
+            guard let text = TextRecognitionService.recognizeText(from: content) else { return }
+            do {
+                try self.store.recordOCR(id: id, text: text)
+                self.onHistoryChange?()
+            } catch {
+                print("[ClipboardMonitor] OCR update failed: \(error)")
+            }
+        }
+    }
+
+    static func capture(from pb: NSPasteboard) -> ClipboardItem? {
+        guard !ClipboardPasteboardWriter.isSensitive(pb) else { return nil }
+
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+           let first = urls.first,
+           let data = try? JSONEncoder().encode(urls.map(\.path)) {
+            let preview = urls.count == 1 ? first.lastPathComponent : "\(first.lastPathComponent) +\(urls.count - 1)"
+            return ClipboardItem(type: .file, content: data, preview: preview)
+        }
         if let string = pb.string(forType: .string), !string.isEmpty {
-            let preview = String(string.prefix(1000))
-            return ClipboardItem(type: .text, content: Data(string.utf8), preview: preview)
+            return ClipboardItem(type: .text, content: Data(string.utf8), preview: String(string.prefix(1000)))
         }
-        // file URL
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
-           let url = urls.first {
-            return ClipboardItem(type: .file, content: Data(url.path.utf8), preview: url.lastPathComponent)
-        }
-        // image
-        if let image = NSImage(pasteboard: pb) {
-            guard let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) else { return nil }
-            guard png.count <= 50_000_000 else {
-                print("[ClipboardMonitor] image too large (\(png.count) bytes), skipping")
-                return nil
-            }
-            let thumbnail = Self.makeThumbnail(from: rep, maxDimension: Self.thumbnailMaxDimension)
-
-            // Extract text via Vision OCR
-            let ocrText = TextRecognitionService.recognizeText(from: rep)
-            let previewText: String
-            if let ocr = ocrText, !ocr.isEmpty {
-                let firstLine = ocr.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) ?? ""
-                previewText = "📸 " + (firstLine.isEmpty ? "Image \(png.count / 1024)KB" : firstLine)
-            } else {
-                previewText = "Image \(png.count / 1024)KB"
-            }
-
+        if let image = NSImage(pasteboard: pb),
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]),
+           png.count <= 50_000_000 {
             return ClipboardItem(
                 type: .image,
                 content: png,
-                preview: previewText,
-                thumbnail: thumbnail,
-                extractedText: ocrText
+                preview: "Image \(png.count / 1024)KB",
+                thumbnail: makeThumbnail(from: rep, maxDimension: thumbnailMaxDimension)
             )
         }
         return nil

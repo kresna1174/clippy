@@ -18,7 +18,8 @@ let package = Package(
                 .product(name: "Fuse", package: "fuse-swift"),
             ],
             path: "Sources",
-            exclude: ["App/Clippy.entitlements", "App/Info.plist"]
-        )
+            exclude: ["App/Clippy.entitlements", "App/Info.plist", "App/AppIcon.icns"]
+        ),
+        .testTarget(name: "ClippyTests", dependencies: ["Clippy"])
     ]
 )

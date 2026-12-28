@@ -3,16 +3,46 @@ import SwiftUI
 
 enum NavDirection { case up, down, confirm }
 
+final class ActionTextField: NSTextField {
+    var onCycleTab: ((Bool) -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.keyCode == 48, event.modifierFlags.contains(.control), let onCycleTab {
+            onCycleTab(event.modifierFlags.contains(.shift))
+            return true
+        }
+        if event.modifierFlags.contains(.command) {
+            switch event.charactersIgnoringModifiers {
+            case "a":
+                if NSApp.sendAction(#selector(NSText.selectAll(_:)), to: currentEditor() ?? self, from: self) { return true }
+            case "c":
+                if NSApp.sendAction(#selector(NSText.copy(_:)), to: currentEditor() ?? self, from: self) { return true }
+            case "v":
+                if NSApp.sendAction(#selector(NSText.paste(_:)), to: currentEditor() ?? self, from: self) { return true }
+            case "x":
+                if NSApp.sendAction(#selector(NSText.cut(_:)), to: currentEditor() ?? self, from: self) { return true }
+            case "z":
+                let action = event.modifierFlags.contains(.shift) ? Selector(("redo:")) : Selector(("undo:"))
+                if NSApp.sendAction(action, to: currentEditor() ?? self, from: self) { return true }
+            default:
+                break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 struct NavigableTextField: NSViewRepresentable {
     var placeholder: String
     @Binding var text: String
     @Binding var isFocused: Bool
     var onNavigate: (NavDirection) -> Void
+    var onCycleTab: ((Bool) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+    func makeNSView(context: Context) -> ActionTextField {
+        let field = ActionTextField()
         field.isBordered = false
         field.isBezeled = false
         field.isEditable = true
@@ -25,8 +55,9 @@ struct NavigableTextField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) {
+    func updateNSView(_ field: ActionTextField, context: Context) {
         context.coordinator.parent = self
+        field.onCycleTab = onCycleTab
         if field.stringValue != text { field.stringValue = text }
         field.placeholderString = placeholder
         if isFocused {

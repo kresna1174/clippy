@@ -66,8 +66,7 @@ struct ClipboardItemRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture {
-            let isCmd = NSEvent.modifierFlags.contains(.command)
-            onSelect(item, isCmd)
+            onSelect(item, true)
         }
         .contextMenu {
             Button("Paste") {
@@ -124,7 +123,7 @@ struct ClipboardItemRow: View {
     }()
 
     private var relativeTime: String {
-        let date = Date(timeIntervalSince1970: TimeInterval(item.createdAt))
+        let date = Date(timeIntervalSince1970: TimeInterval(item.createdAt) / 1000)
         return Self.relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }

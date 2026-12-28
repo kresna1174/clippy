@@ -16,6 +16,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var shortcutsViewModel: ShortcutsViewModel!
     private var shortcutHotkeyManager: ShortcutHotkeyManager!
 
+    // Passwords
+    private var passwordStore: PasswordStore!
+    private var passwordsViewModel: PasswordsViewModel!
+
+    // SSH Tunnels
+    private var tunnelStore: SSHTunnelStore!
+    private var tunnelsViewModel: SSHTunnelsViewModel!
+
     @AppStorage("sizeLimitMB") private var sizeLimitMB: Double = 500
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -28,6 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
         NSApp.setActivationPolicy(.accessory)
+        setupMainMenu()
 
         do {
             store = try ClipboardStore(
@@ -35,13 +44,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 sizeLimitBytes: Int64(sizeLimitMB * 1_000_000)
             )
             shortcutStore = try ShortcutStore(db: store.db)
+            passwordStore = try PasswordStore(db: store.db)
+            tunnelStore = try SSHTunnelStore(db: store.db)
         } catch {
-            fatalError("Cannot open database: \(error)")
+            let alert = NSAlert()
+            alert.messageText = "Clippy could not open its database"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Show Data Folder")
+            if alert.runModal() == .alertSecondButtonReturn,
+               let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                NSWorkspace.shared.open(support.appendingPathComponent("Clippy"))
+            }
+            NSApp.terminate(nil)
+            return
         }
 
         monitor = ClipboardMonitor(store: store)
-        monitor.onNewItem = { _ in }
+        monitor.onHistoryChange = { [weak self] in
+            DispatchQueue.main.async { self?.coordinator?.reloadHistory() }
+        }
         monitor.start()
+
+        // Passwords ViewModel
+        passwordsViewModel = PasswordsViewModel(store: passwordStore)
+
+        // SSH Tunnels ViewModel
+        tunnelsViewModel = SSHTunnelsViewModel(store: tunnelStore)
 
         // Shortcuts ViewModel + hotkey manager
         shortcutsViewModel = ShortcutsViewModel(store: shortcutStore)
@@ -57,7 +86,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         shortcutHotkeyManager.reload(shortcuts: shortcutsViewModel.shortcuts)
 
-        coordinator = PanelCoordinator(store: store, prefs: prefs, shortcutsViewModel: shortcutsViewModel)
+        coordinator = PanelCoordinator(
+            store: store,
+            prefs: prefs,
+            shortcutsViewModel: shortcutsViewModel,
+            passwordsViewModel: passwordsViewModel,
+            tunnelsViewModel: tunnelsViewModel
+        )
         coordinator.onShowSettings = { [weak self] in self?.showSettings() }
 
         hotkey = HotkeyManager()
@@ -66,9 +101,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         menuBar = MenuBarController()
-        menuBar.start { [weak self] in
+        menuBar.start(onOpen: { [weak self] in
             DispatchQueue.main.async { self?.coordinator.toggle() }
-        }
+        }, onSettings: { [weak self] in
+            self?.showSettings()
+        })
         menuBar.onAwakeIconClicked = { [weak self] in
             self?.prefs.preventSleep = false
         }
@@ -78,6 +115,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Sync initial icon state in case preventSleep was already on at launch
         // (AppPreferences starts the assertion before menuBar exists).
         menuBar.setAwakeIndicator(active: PowerAssertionManager.shared.isActive)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SSHTunnelManager.shared.stopAll()
     }
 
     private func showSettings() {
@@ -108,5 +149,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
         settingsWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // App Menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Clippy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Edit Menu (Enables ⌘C, ⌘V, ⌘A, ⌘X, ⌘Z in all TextFields/TextEditors)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(NSMenuItem.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
     }
 }

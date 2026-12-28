@@ -25,7 +25,7 @@ struct ClipboardItem: Codable, FetchableRecord, PersistableRecord {
         self.content = content
         self.preview = preview
         self.thumbnail = thumbnail
-        self.createdAt = Int(Date().timeIntervalSince1970)
+        self.createdAt = Int(Date().timeIntervalSince1970 * 1000)
         self.sizeBytes = content.count
         self.isPinned = false
         self.extractedText = extractedText

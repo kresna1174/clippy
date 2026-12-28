@@ -16,19 +16,24 @@ class ShortcutsViewModel: ObservableObject {
     }
 
     func reload() {
-        shortcuts = (try? store.fetchAll()) ?? []
+        do { shortcuts = try store.fetchAll() }
+        catch { showClippyError("Could not load shortcuts.") }
     }
 
-    func save(_ item: ShortcutItem) {
-        try? store.save(item)
+    func save(_ item: ShortcutItem) throws {
+        try store.save(item)
         reload()
         onReloadHotkeys?(shortcuts)
     }
 
     func delete(id: String) {
-        try? store.delete(id: id)
-        reload()
-        onReloadHotkeys?(shortcuts)
+        do {
+            try store.delete(id: id)
+            reload()
+            onReloadHotkeys?(shortcuts)
+        } catch {
+            showClippyError("Could not delete the shortcut.")
+        }
     }
 }
 
@@ -172,8 +177,12 @@ struct ShortcutsPanel: View {
         let view = AddShortcutView(
             item: item,
             onSave: { updatedItem in
-                viewModel.save(updatedItem)
-                ShortcutFormWindowHolder.close()
+                do {
+                    try viewModel.save(updatedItem)
+                    ShortcutFormWindowHolder.close()
+                } catch {
+                    showClippyError("Could not save the shortcut. Your changes are still in the form.")
+                }
             },
             onCancel: {
                 ShortcutFormWindowHolder.close()

@@ -15,14 +15,15 @@ final class PanelDismissMonitor {
         stop()
 
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
-            guard NSApp.modalWindow == nil, !ShortcutFormWindowHolder.isOpen, let frame = frame() else { return }
+            guard NSApp.modalWindow == nil, !PasswordFormWindowHolder.isOpen, !ShortcutFormWindowHolder.isOpen, !TunnelFormWindowHolder.isOpen, let frame = frame() else { return }
             if !NSMouseInRect(NSEvent.mouseLocation, frame, false) {
                 DispatchQueue.main.async { onDismiss() }
             }
         }
 
         escKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { // ESC
+            if event.keyCode == 53, event.window?.sheetParent == nil,
+               !PasswordFormWindowHolder.isOpen, !ShortcutFormWindowHolder.isOpen, !TunnelFormWindowHolder.isOpen {
                 onDismiss()
                 return nil
             }
@@ -34,7 +35,7 @@ final class PanelDismissMonitor {
             object: nil,
             queue: .main
         ) { _ in
-            guard NSApp.modalWindow == nil, !ShortcutFormWindowHolder.isOpen else { return }
+            guard NSApp.modalWindow == nil, !PasswordFormWindowHolder.isOpen, !ShortcutFormWindowHolder.isOpen, !TunnelFormWindowHolder.isOpen else { return }
             onDismiss()
         }
 
@@ -44,7 +45,7 @@ final class PanelDismissMonitor {
                 object: window,
                 queue: .main
             ) { _ in
-                guard NSApp.modalWindow == nil, !ShortcutFormWindowHolder.isOpen else { return }
+                guard NSApp.modalWindow == nil, !PasswordFormWindowHolder.isOpen, !ShortcutFormWindowHolder.isOpen, !TunnelFormWindowHolder.isOpen else { return }
                 DispatchQueue.main.async { onDismiss() }
             }
         }

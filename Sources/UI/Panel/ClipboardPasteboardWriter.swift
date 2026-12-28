@@ -1,25 +1,51 @@
 import AppKit
 
-/// Writes a clip's full content to the system pasteboard. Shared between
-/// `FloatingPanelController` and `NotchPanelController`, which previously
-/// each carried their own copy of this logic.
 enum ClipboardPasteboardWriter {
-    /// Fetches the item's full content by id (lazily — the list/search UI
-    /// only ever holds the lightweight `ClipboardItemSummary`) and writes it
-    /// to the pasteboard.
-    static func write(_ item: ClipboardItemSummary, store: ClipboardStore) {
-        guard let content = try? store.fetchContent(id: item.id) else { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        switch item.type {
-        case .text:
-            if let str = String(data: content, encoding: .utf8) { pb.setString(str, forType: .string) }
-        case .image:
-            pb.setData(content, forType: NSPasteboard.PasteboardType("public.png"))
-        case .file:
-            if let str = String(data: content, encoding: .utf8), let url = URL(string: str) {
-                pb.writeObjects([url as NSURL])
+    static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+
+    static func isSensitive(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.types?.contains(where: { $0 == concealed || $0 == transient }) == true
+    }
+
+    static func writeText(_ text: String, sensitive: Bool, to pasteboard: NSPasteboard = .general) -> Int? {
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string) else { return nil }
+        if sensitive {
+            guard item.setData(Data(), forType: concealed),
+                  item.setData(Data(), forType: transient) else { return nil }
+        }
+        guard let count = writeObjects([item], to: pasteboard) else { return nil }
+        if sensitive {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                guard pasteboard.changeCount == count else { return }
+                pasteboard.clearContents()
             }
         }
+        return count
+    }
+
+    static func write(_ item: ClipboardItemSummary, store: ClipboardStore, to pasteboard: NSPasteboard = .general) -> Int? {
+        guard let content = try? store.fetchContent(id: item.id) else { return nil }
+        switch item.type {
+        case .text:
+            guard let text = String(data: content, encoding: .utf8) else { return nil }
+            return writeText(text, sensitive: false, to: pasteboard)
+        case .image:
+            let image = NSPasteboardItem()
+            guard image.setData(content, forType: .png) else { return nil }
+            return writeObjects([image], to: pasteboard)
+        case .file:
+            let paths = (try? JSONDecoder().decode([String].self, from: content))
+                ?? String(data: content, encoding: .utf8).map { [$0] } ?? []
+            guard !paths.isEmpty, paths.allSatisfy({ $0.hasPrefix("/") }) else { return nil }
+            return writeObjects(paths.map { URL(fileURLWithPath: $0) as NSURL }, to: pasteboard)
+        }
+    }
+
+    private static func writeObjects(_ objects: [NSPasteboardWriting], to pasteboard: NSPasteboard) -> Int? {
+        let count = pasteboard.clearContents()
+        guard pasteboard.writeObjects(objects), pasteboard.changeCount == count else { return nil }
+        return count
     }
 }

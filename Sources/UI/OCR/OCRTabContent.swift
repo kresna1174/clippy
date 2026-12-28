@@ -507,7 +507,7 @@ struct OCRTabContent: View {
     }()
 
     private func formatRelativeTime(_ timestamp: Int) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(timestamp))
+        let date = Date(timeIntervalSince1970: TimeInterval(timestamp) / 1000)
         return Self.relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }

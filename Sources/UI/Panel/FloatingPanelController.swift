@@ -9,13 +9,17 @@ class FloatingPanelController {
     private var previousApp: NSRunningApplication?
     private let store: ClipboardStore
     private let shortcutsViewModel: ShortcutsViewModel
+    private let passwordsViewModel: PasswordsViewModel
+    private let tunnelsViewModel: SSHTunnelsViewModel
 
     var onShowSettings: (() -> Void)?
     private(set) var isVisible = false
 
-    init(store: ClipboardStore, shortcutsViewModel: ShortcutsViewModel) {
+    init(store: ClipboardStore, shortcutsViewModel: ShortcutsViewModel, passwordsViewModel: PasswordsViewModel, tunnelsViewModel: SSHTunnelsViewModel) {
         self.store = store
         self.shortcutsViewModel = shortcutsViewModel
+        self.passwordsViewModel = passwordsViewModel
+        self.tunnelsViewModel = tunnelsViewModel
     }
 
     func toggle() {
@@ -43,30 +47,39 @@ class FloatingPanelController {
         var content = NotchPanelContent(
             viewModel: vm,
             shortcutsViewModel: shortcutsViewModel,
+            passwordsViewModel: passwordsViewModel,
+            tunnelsViewModel: tunnelsViewModel,
             onSelect: { [weak self] item, isCommandClick in
                 self?.handleSelect(item: item, paste: isCommandClick)
             },
             onSelectText: { [weak self] text, isCommandClick in
                 self?.handleSelectText(text: text, paste: isCommandClick)
             },
+            onSelectSensitiveText: { [weak self] text, paste in
+                self?.handleSelectText(text: text, paste: paste, sensitive: true)
+            },
             onPin: { [weak self] item in
                 guard let self else { return }
-                try? self.store.togglePin(id: item.id)
+                do { try self.store.togglePin(id: item.id) }
+                catch { showClippyError("Could not change the pin.") }
                 self.viewModel?.reload()
             },
             onDelete: { [weak self] item in
                 guard let self else { return }
-                try? self.store.delete(id: item.id)
+                do { try self.store.delete(id: item.id) }
+                catch { showClippyError("Could not delete the history item.") }
                 self.viewModel?.reload()
             },
             onClearUnpinned: { [weak self] in
                 guard let self else { return }
-                try? self.store.clearUnpinned()
+                do { try self.store.clearUnpinned() }
+                catch { showClippyError("Could not clear unpinned history.") }
                 self.viewModel?.reload()
             },
             onClearAll: { [weak self] in
                 guard let self else { return }
-                try? self.store.clearAll()
+                do { try self.store.clearAll() }
+                catch { showClippyError("Could not clear history.") }
                 self.viewModel?.reload()
             },
             onSettings: { [weak self] in
@@ -91,6 +104,8 @@ class FloatingPanelController {
         )
     }
 
+    func reloadHistory() { viewModel?.reload() }
+
     func hide() {
         dismissMonitor.stop()
         window?.orderOut(nil)
@@ -102,20 +117,24 @@ class FloatingPanelController {
     // MARK: - Private
 
     private func handleSelect(item: ClipboardItemSummary, paste: Bool) {
-        ClipboardPasteboardWriter.write(item, store: store)
+        guard let count = ClipboardPasteboardWriter.write(item, store: store) else {
+            showClippyError("Could not copy this history item.")
+            return
+        }
         hide()
         if paste {
-            simulatePaste(into: previousApp)
+            simulatePaste(into: previousApp, changeCount: count)
         }
     }
 
-    private func handleSelectText(text: String, paste: Bool) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
+    private func handleSelectText(text: String, paste: Bool, sensitive: Bool = false) {
+        guard let count = ClipboardPasteboardWriter.writeText(text, sensitive: sensitive) else {
+            showClippyError("Could not write to the clipboard.")
+            return
+        }
         hide()
         if paste {
-            simulatePaste(into: previousApp)
+            simulatePaste(into: previousApp, changeCount: count)
         }
     }
 

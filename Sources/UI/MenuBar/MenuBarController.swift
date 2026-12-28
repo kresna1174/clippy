@@ -1,69 +1,52 @@
-// Sources/UI/MenuBar/MenuBarController.swift
 import AppKit
 
 class MenuBarController: NSObject {
     private var statusItem: NSStatusItem?
     private var mouseMonitor: Any?
-
-    /// Fired when the user clicks the "keep awake" indicator icon.
+    private var onOpen: (() -> Void)?
+    private var onSettings: (() -> Void)?
     var onAwakeIconClicked: (() -> Void)?
 
-    func start(onNotchClick: @escaping () -> Void) {
-        // 1px invisible status item — keeps app in menu bar space
-        statusItem = NSStatusBar.system.statusItem(withLength: 1)
-        statusItem?.isVisible = false
+    func start(onOpen: @escaping () -> Void, onSettings: @escaping () -> Void) {
+        self.onOpen = onOpen
+        self.onSettings = onSettings
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        setAwakeIndicator(active: false)
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { _ in
-            let loc = NSEvent.mouseLocation
-            // check notch area on whichever screen the cursor is on
-            let notchScreens = NSScreen.screens.filter { $0.safeAreaInsets.top > 0 }
-            for screen in notchScreens {
-                let notchRect = NotchWindow.notchFrame(on: screen)
-                if NSMouseInRect(loc, notchRect, false) {
-                    onNotchClick()
-                    return
-                }
+            let location = NSEvent.mouseLocation
+            if NSScreen.screens.contains(where: {
+                $0.safeAreaInsets.top > 0 && NSMouseInRect(location, NotchWindow.notchFrame(on: $0), false)
+            }) {
+                onOpen()
             }
         }
     }
 
-    /// Shows a small "keep awake" icon in the menu bar while `active` is
-    /// true, and hides it again otherwise — Clippy stays footprint-free in
-    /// the menu bar except while it's actually holding the Mac awake.
     func setAwakeIndicator(active: Bool) {
         guard let statusItem else { return }
+        let symbol = active ? "cup.and.saucer.fill" : "doc.on.clipboard"
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Clippy")
+        image?.isTemplate = true
+        statusItem.button?.image = image
+        statusItem.button?.toolTip = active ? "Clippy is keeping your Mac awake" : "Clippy (⌘⇧V)"
+
+        let menu = NSMenu()
+        for (title, action, key) in [
+            ("Open Clippy", #selector(openClippy), ""),
+            ("Settings…", #selector(openSettings), ",")
+        ] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }
         if active {
-            statusItem.length = NSStatusItem.squareLength
-            statusItem.isVisible = true
-            let image = NSImage(
-                systemSymbolName: "cup.and.saucer.fill",
-                accessibilityDescription: "Clippy is keeping your Mac awake — click to turn off"
-            )
-            // Template rendering makes it follow the standard monochrome
-            // menu bar icon style (like Wi-Fi/battery) instead of drawing
-            // the symbol's raw artwork at the wrong scale/color.
-            image?.isTemplate = true
-            statusItem.button?.image = image
-            statusItem.button?.target = self
-            statusItem.button?.action = #selector(awakeIconClicked)
-        } else {
-            statusItem.button?.image = nil
-            statusItem.button?.action = nil
-            statusItem.button?.target = nil
-            statusItem.isVisible = false
-            statusItem.length = 1
+            menu.addItem(withTitle: "Stop Keeping Mac Awake", action: #selector(stopKeepingAwake), keyEquivalent: "").target = self
         }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Clippy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+        statusItem.menu = menu
     }
 
-    @objc private func awakeIconClicked() {
-        onAwakeIconClicked?()
-    }
-
-    func stop() {
-        if let monitor = mouseMonitor {
-            NSEvent.removeMonitor(monitor)
-            mouseMonitor = nil
-        }
-        statusItem = nil
-    }
+    @objc private func openClippy() { DispatchQueue.main.async { self.onOpen?() } }
+    @objc private func openSettings() { DispatchQueue.main.async { self.onSettings?() } }
+    @objc private func stopKeepingAwake() { onAwakeIconClicked?() }
 }

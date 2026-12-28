@@ -31,6 +31,7 @@ Press `⌘⇧V`, search or arrow through your history, hit `Enter` — the item 
 | **Fuzzy search** | Find any clip fast — just start typing |
 | **Two panel modes** | Notch-anchored or cursor-following floating panel |
 | **Pin items** | Keep important clips permanently at the top |
+| **Password Manager** | Encrypted local vault for logins, cards, and secure notes |
 | **Action Shortcuts** | Define custom keyboard shortcuts for any action |
 | **Frosted glass UI** | Native macOS vibes with adaptive dark/light support |
 | **Size limit** | Configurable storage cap — auto-prunes old items |
@@ -45,7 +46,7 @@ cd clippy
 bash install.sh
 ```
 
-Builds a release binary, creates `Clippy.app` in `/Applications`, and registers a LaunchAgent so it starts automatically on every login.
+Builds a release binary, creates `Clippy.app` in `/Applications`, and opens Clippy. Upgrading removes the legacy LaunchAgent. Enable Launch at login in Clippy Settings if you want it to start automatically.
 
 ### Accessibility permission
 
@@ -71,9 +72,12 @@ Stops the app, removes the LaunchAgent, and deletes the app bundle.
 | `↑` / `↓` | Navigate items |
 | `Enter` | Paste selected item to active cursor |
 | `⌘Enter` | Copy only (no paste) |
-| Click | Paste item |
+| Click a clipboard item | Paste into the app you were using |
 | Hover → pin icon | Pin / unpin item |
 | `ESC` | Dismiss |
+
+To copy with the mouse, right-click the item and choose **Copy to Clipboard**.
+Direct paste requires Accessibility permission for Clippy in macOS System Settings.
 
 ---
 
@@ -96,6 +100,11 @@ Sources/
 │   └── HotkeyManager.swift            # Global ⌘⇧V hotkey
 ├── Monitor/
 │   └── ClipboardMonitor.swift         # Polls NSPasteboard for new items
+├── Passwords/
+│   ├── PasswordItem.swift             # Vault item model (logins, cards, notes)
+│   ├── PasswordEncryptionService.swift# AES-256-GCM encryption with Keychain
+│   ├── PasswordStore.swift            # SQLite-backed encrypted persistence
+│   └── PasswordGenerator.swift        # Configurable strong password generator
 ├── Shortcuts/
 │   ├── ShortcutStore.swift            # SQLite-backed shortcut persistence
 │   ├── ShortcutItem.swift             # Shortcut data model
@@ -122,6 +131,11 @@ Sources/
     │   └── PasteHelper.swift              # yieldActivation + CGEvent paste
     ├── Settings/
     │   └── SettingsView.swift         # Storage limit, panel mode, login item
+    ├── Passwords/
+    │   ├── PasswordsPanel.swift       # Passwords tab UI & search
+    │   ├── PasswordRow.swift          # Single password entry row
+    │   ├── AddPasswordView.swift      # Add / Edit password modal
+    │   └── PasswordGeneratorModal.swift # Quick password generator utility
     └── Shortcuts/
         ├── ShortcutsPanel.swift       # Shortcuts tab UI
         ├── ShortcutRow.swift          # Single shortcut row
@@ -174,3 +188,17 @@ swift run                # run debug build directly
 Made with ☕ on macOS
 
 </div>
+
+### Passwords and clipboard history
+
+Clippy skips clipboard items marked sensitive, including copies made by its
+password vault and generator. Clippy clears its sensitive clipboard entry after
+30 seconds if nothing else has changed the clipboard. To review older history
+from a previous release, use the Clipboard search and remove any sensitive
+entries, or use Clear All History in Settings.
+
+### Regression tests
+
+Run `bash test.sh` with Swift 6 and the macOS tools installed. Tests use a
+temporary SQLite database and a named test pasteboard. They do not use the
+active Clippy database or system clipboard.

@@ -8,6 +8,9 @@ struct SettingsView: View {
     @Binding var sizeLimitMB: Double
     let onDismiss: () -> Void
 
+    @State private var pendingSizeMB: Double?
+    @State private var pendingHistoryLimit: Int?
+    @State private var showLimitConfirm = false
     @State private var showClearConfirm = false
     @State private var launchAtLogin = false
     @State private var currentUsageMB: Double = 0
@@ -68,16 +71,24 @@ struct SettingsView: View {
                         .foregroundColor(.gray)
                         .font(.system(size: 11))
                 }
-                Picker("", selection: $prefs.historyLimit) {
+                Picker("History record limit", selection: Binding(
+                    get: { prefs.historyLimit },
+                    set: { limit in
+                        if limit < prefs.historyLimit {
+                            pendingHistoryLimit = limit
+                            showLimitConfirm = true
+                        } else {
+                            applyLimits(historyLimit: limit)
+                        }
+                    }
+                )) {
                     Text("25 items").tag(25)
                     Text("50 items").tag(50)
                     Text("100 items").tag(100)
                     Text("200 items").tag(200)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: prefs.historyLimit) { newLimit in
-                    store.maxItems = newLimit
-                }
+                .labelsHidden()
             }
 
             Divider().background(Color.gray.opacity(0.3))
@@ -85,7 +96,7 @@ struct SettingsView: View {
             // Storage
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Storage limit: \(Int(sizeLimitMB)) MB")
+                    Text("Storage limit: \(Int(pendingSizeMB ?? sizeLimitMB)) MB")
                         .foregroundColor(.white)
                         .font(.system(size: 12))
                     Spacer()
@@ -93,7 +104,19 @@ struct SettingsView: View {
                         .foregroundColor(currentUsageMB >= sizeLimitMB ? .red : .gray)
                         .font(.system(size: 11))
                 }
-                Slider(value: $sizeLimitMB, in: 100...2000, step: 100)
+                Slider(value: Binding(
+                    get: { pendingSizeMB ?? sizeLimitMB },
+                    set: { pendingSizeMB = $0 }
+                ), in: 100...2000, step: 100) { editing in
+                    guard !editing, let requested = pendingSizeMB else { return }
+                    refreshUsage()
+                    if requested < currentUsageMB {
+                        showLimitConfirm = true
+                    } else {
+                        applyLimits(sizeMB: requested)
+                    }
+                }
+                .accessibilityLabel("Clipboard storage limit in megabytes")
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 2)
@@ -106,20 +129,34 @@ struct SettingsView: View {
                 }
                 .frame(height: 4)
             }
-            .onAppear {
-                currentUsageMB = (try? Double(store.totalSizeBytes())).map { $0 / 1_000_000 } ?? 0
+            .onAppear(perform: refreshUsage)
+            .confirmationDialog("Apply the lower history limit?", isPresented: $showLimitConfirm) {
+                Button("Apply and prune", role: .destructive) {
+                    applyLimits(historyLimit: pendingHistoryLimit, sizeMB: pendingSizeMB)
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingHistoryLimit = nil
+                    pendingSizeMB = nil
+                }
+            } message: {
+                Text("Clippy may remove older unpinned items. Pinned items can exceed the limit.")
             }
 
-            Toggle("Launch at login", isOn: $launchAtLogin)
-                .foregroundColor(.white)
-                .font(.system(size: 12))
-                .onAppear {
-                    launchAtLogin = SMAppService.mainApp.status == .enabled
+            Toggle("Launch at login", isOn: Binding(
+                get: { launchAtLogin },
+                set: { enabled in
+                    do {
+                        if enabled { try SMAppService.mainApp.register() }
+                        else { try SMAppService.mainApp.unregister() }
+                    } catch {
+                        showClippyError("Could not update Launch at login.")
+                    }
+                    refreshLoginStatus()
                 }
-                .onChange(of: launchAtLogin) { newValue in
-                    if newValue { try? SMAppService.mainApp.register() }
-                    else { try? SMAppService.mainApp.unregister() }
-                }
+            ))
+            .foregroundColor(.white)
+            .font(.system(size: 12))
+            .onAppear(perform: refreshLoginStatus)
 
             Toggle("Keep Mac awake while running", isOn: $prefs.preventSleep)
                 .foregroundColor(.white)
@@ -137,12 +174,43 @@ struct SettingsView: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 12))
                 .confirmationDialog("Clear all clipboard history?", isPresented: $showClearConfirm) {
-                    Button("Clear All", role: .destructive) { try? store.clearAll() }
+                    Button("Clear All", role: .destructive) {
+                        do {
+                            try store.clearAll()
+                            refreshUsage()
+                        } catch {
+                            showClippyError("Could not clear clipboard history.")
+                        }
+                    }
                 }
 
             Spacer()
         }
         .padding(16)
         .background(Color(white: 0.1))
+    }
+    private func refreshUsage() {
+        if let bytes = try? store.totalSizeBytes() {
+            currentUsageMB = Double(bytes) / 1_000_000
+        }
+    }
+
+    private func refreshLoginStatus() {
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    private func applyLimits(historyLimit: Int? = nil, sizeMB: Double? = nil) {
+        defer {
+            pendingHistoryLimit = nil
+            pendingSizeMB = nil
+        }
+        do {
+            try store.updateLimits(maxItems: historyLimit, sizeLimitBytes: sizeMB.map { Int64($0 * 1_000_000) })
+            if let historyLimit { prefs.historyLimit = historyLimit }
+            if let sizeMB { sizeLimitMB = sizeMB }
+            refreshUsage()
+        } catch {
+            showClippyError("Could not apply the history limit.")
+        }
     }
 }
