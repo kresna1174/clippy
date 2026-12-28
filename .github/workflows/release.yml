@@ -1,0 +1,35 @@
+name: macOS preview release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*-beta.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build the Apple Silicon app
+        run: bash scripts/package-macos.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/clippy-release"
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP"/clippy-release/*.app.zip \
+            "$RUNNER_TEMP"/clippy-release/SHA256SUMS.txt \
+            --verify-tag --prerelease --title "Clippy $GITHUB_REF_NAME" \
+            --notes-file .github/macos-preview.md
